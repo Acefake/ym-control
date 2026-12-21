@@ -1,12 +1,15 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/device.dart';
+import '../models/version.dart';
 
 class StorageService {
   static const _keyServerUrl = 'ym_server_url';
   static const _keyViewerName = 'ym_viewer_name';
   static const _keyPresetId = 'ym_preset_id';
   static const _keyTouchMode = 'ym_touch_mode';
+  static const _keyUpdateUrl = 'ym_update_url';
+  static const _keyAutoCheckUpdates = 'ym_auto_check_updates';
   static const _keyRecentDevices = 'ym_recent_devices';
 
   Future<ConnectionSettings> loadSettings() async {
@@ -19,6 +22,8 @@ class StorageService {
       touchMode: modeStr == 'trackpad'
           ? TouchInputMode.trackpad
           : TouchInputMode.directTouch,
+      updateUrl: prefs.getString(_keyUpdateUrl) ?? ymDefaultUpdateUrl,
+      autoCheckUpdates: prefs.getBool(_keyAutoCheckUpdates) ?? true,
     );
   }
 
@@ -31,6 +36,8 @@ class StorageService {
       _keyTouchMode,
       settings.touchMode == TouchInputMode.trackpad ? 'trackpad' : 'direct',
     );
+    await prefs.setString(_keyUpdateUrl, settings.updateUrl.trim());
+    await prefs.setBool(_keyAutoCheckUpdates, settings.autoCheckUpdates);
   }
 
   Future<List<SavedDevice>> loadRecentDevices() async {
