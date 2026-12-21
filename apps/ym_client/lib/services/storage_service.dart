@@ -10,11 +10,32 @@ class StorageService {
   static const _keyTouchMode = 'ym_touch_mode';
   static const _keyUpdateUrl = 'ym_update_url';
   static const _keyAutoCheckUpdates = 'ym_auto_check_updates';
+  static const _keyHostDeviceId = 'ym_host_device_id';
+  static const _keyHostPassword = 'ym_host_password';
+  static const _keyHostEnabled = 'ym_host_enabled';
   static const _keyRecentDevices = 'ym_recent_devices';
 
   Future<ConnectionSettings> loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     final modeStr = prefs.getString(_keyTouchMode);
+
+    var hostDeviceId = prefs.getString(_keyHostDeviceId) ?? '';
+    var hostPassword = prefs.getString(_keyHostPassword) ?? '';
+    var changed = false;
+    if (hostDeviceId.trim().isEmpty) {
+      hostDeviceId = generateHostDeviceId();
+      await prefs.setString(_keyHostDeviceId, hostDeviceId);
+      changed = true;
+    }
+    if (hostPassword.trim().isEmpty) {
+      hostPassword = generateHostPassword();
+      await prefs.setString(_keyHostPassword, hostPassword);
+      changed = true;
+    }
+    if (changed) {
+      hostDeviceId = normalizeDeviceId(hostDeviceId);
+    }
+
     return ConnectionSettings(
       serverUrl: prefs.getString(_keyServerUrl) ?? 'ws://127.0.0.1:21115/ws',
       viewerName: prefs.getString(_keyViewerName) ?? 'ym-client',
@@ -24,6 +45,9 @@ class StorageService {
           : TouchInputMode.directTouch,
       updateUrl: prefs.getString(_keyUpdateUrl) ?? ymDefaultUpdateUrl,
       autoCheckUpdates: prefs.getBool(_keyAutoCheckUpdates) ?? true,
+      hostDeviceId: hostDeviceId,
+      hostPassword: hostPassword,
+      hostEnabled: prefs.getBool(_keyHostEnabled) ?? true,
     );
   }
 
@@ -38,6 +62,12 @@ class StorageService {
     );
     await prefs.setString(_keyUpdateUrl, settings.updateUrl.trim());
     await prefs.setBool(_keyAutoCheckUpdates, settings.autoCheckUpdates);
+    await prefs.setString(
+      _keyHostDeviceId,
+      normalizeDeviceId(settings.hostDeviceId),
+    );
+    await prefs.setString(_keyHostPassword, settings.hostPassword);
+    await prefs.setBool(_keyHostEnabled, settings.hostEnabled);
   }
 
   Future<List<SavedDevice>> loadRecentDevices() async {

@@ -25,7 +25,8 @@ void main() {
       expect(UpdateService.verifySha256(bytes, ''), isFalse);
     });
 
-    test('checkForUpdate parses latest.json and selects platform asset', () async {
+    test('checkForUpdate parses latest.json and selects windows setup asset',
+        () async {
       final mockClient = MockClient((req) async {
         expect(req.url.toString(), 'https://example.com/latest.json');
         return http.Response(
@@ -41,6 +42,11 @@ void main() {
                 'url': 'https://example.com/win.zip',
                 'sha256': 'abcd1234',
               },
+              'windows-x64-setup': {
+                'name': 'ym-control-v0.2.0-windows-x64-setup.exe',
+                'url': 'https://example.com/win-setup.exe',
+                'sha256': 'ef567890',
+              },
             },
           }),
           200,
@@ -48,17 +54,24 @@ void main() {
         );
       });
 
-      final res = await UpdateService.checkForUpdate(
+      final setupRes = await UpdateService.checkForUpdate(
         'https://example.com/latest.json',
         client: mockClient,
-        currentVersion: '0.1.0',
+        currentVersion: '0.1.1',
+        platformKeyOverride: 'windows-x64-setup',
+      );
+      expect(setupRes.hasUpdate, isTrue);
+      expect(setupRes.latestVersion, '0.2.0');
+      expect(setupRes.asset?.name, 'ym-control-v0.2.0-windows-x64-setup.exe');
+      expect(setupRes.asset?.sha256, 'ef567890');
+
+      final zipRes = await UpdateService.checkForUpdate(
+        'https://example.com/latest.json',
+        client: mockClient,
+        currentVersion: '0.1.1',
         platformKeyOverride: 'windows-x64',
       );
-      expect(res.hasUpdate, isTrue);
-      expect(res.latestVersion, '0.2.0');
-      expect(res.notes, 'Auto update support');
-      expect(res.asset?.name, 'ym-control-v0.2.0-windows-x64.zip');
-      expect(res.asset?.sha256, 'abcd1234');
+      expect(zipRes.asset?.name, 'ym-control-v0.2.0-windows-x64.zip');
     });
   });
 }

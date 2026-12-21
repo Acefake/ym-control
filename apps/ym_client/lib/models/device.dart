@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'version.dart';
 
@@ -61,8 +62,9 @@ class SavedDevice {
         deviceId: json['device_id'] as String? ?? '',
         alias: json['alias'] as String? ?? '',
         os: json['os'] as String?,
-        lastConnected: DateTime.tryParse(json['last_connected'] as String? ?? '') ??
-            DateTime.now(),
+        lastConnected:
+            DateTime.tryParse(json['last_connected'] as String? ?? '') ??
+                DateTime.now(),
       );
 
   static String encodeList(List<SavedDevice> devices) =>
@@ -84,6 +86,9 @@ class ConnectionSettings {
   final TouchInputMode touchMode;
   final String updateUrl;
   final bool autoCheckUpdates;
+  final String hostDeviceId;
+  final String hostPassword;
+  final bool hostEnabled;
 
   const ConnectionSettings({
     this.serverUrl = 'ws://127.0.0.1:21115/ws',
@@ -92,6 +97,9 @@ class ConnectionSettings {
     this.touchMode = TouchInputMode.directTouch,
     this.updateUrl = ymDefaultUpdateUrl,
     this.autoCheckUpdates = true,
+    this.hostDeviceId = '',
+    this.hostPassword = '',
+    this.hostEnabled = true,
   });
 
   QualityPreset get preset => QualityPreset.byId(presetId);
@@ -103,6 +111,9 @@ class ConnectionSettings {
     TouchInputMode? touchMode,
     String? updateUrl,
     bool? autoCheckUpdates,
+    String? hostDeviceId,
+    String? hostPassword,
+    bool? hostEnabled,
   }) {
     return ConnectionSettings(
       serverUrl: serverUrl ?? this.serverUrl,
@@ -111,6 +122,9 @@ class ConnectionSettings {
       touchMode: touchMode ?? this.touchMode,
       updateUrl: updateUrl ?? this.updateUrl,
       autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
+      hostDeviceId: hostDeviceId ?? this.hostDeviceId,
+      hostPassword: hostPassword ?? this.hostPassword,
+      hostEnabled: hostEnabled ?? this.hostEnabled,
     );
   }
 }
@@ -164,4 +178,17 @@ String formatDeviceId(String raw) {
     return '${clean.substring(0, 3)} ${clean.substring(3, 6)} ${clean.substring(6, 9)}';
   }
   return clean;
+}
+
+String generateHostDeviceId() {
+  final rng = Random.secure();
+  final num = 100000000 + rng.nextInt(900000000);
+  return num.toString();
+}
+
+String generateHostPassword([int len = 6]) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789abcdefghjkmnpqrstuvwxyz';
+  final rng = Random.secure();
+  return List.generate(len, (_) => alphabet[rng.nextInt(alphabet.length)])
+      .join();
 }

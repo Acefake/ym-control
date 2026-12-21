@@ -131,40 +131,51 @@ class UpdateService {
   }) async {
     final ownedClient = client == null;
     final httpClient = client ?? http.Client();
-    final curVer = currentVersion ?? ymAppVersion;
-    final targetKey = platformKeyOverride ?? currentPlatformKey();
+      final curVer = currentVersion ?? ymAppVersion;
+      final candidateKeys = platformKeyOverride != null
+          ? <String>[platformKeyOverride]
+          : preferredPlatformKeys();
 
-    try {
-      final resp = await httpClient
-          .get(
-            Uri.parse(manifestUrl.trim()),
-            headers: {'User-Agent': 'ym-control/$curVer'},
-          )
-          .timeout(const Duration(seconds: 15));
+      try {
+        final resp = await httpClient
+            .get(
+              Uri.parse(manifestUrl.trim()),
+              headers: {'User-Agent': 'ym-control/$curVer'},
+            )
+            .timeout(const Duration(seconds: 15));
 
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw HttpExceptionLike(
-          'HTTP ${resp.statusCode} fetching update manifest',
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw HttpExceptionLike(
+            'HTTP ${resp.statusCode} fetching update manifest',
+          );
+        }
+
+        final json = jsonDecode(resp.body) as Map<String, dynamic>;
+        final manifest = UpdateManifest.fromJson(json);
+        final cleanCurrent = curVer.replaceFirst(RegExp(r'^[vV]'), '');
+        final cleanLatest = manifest.version.replaceFirst(RegExp(r'^[vV]'), '');
+        final hasUpdate = compareSemver(cleanCurrent, cleanLatest) < 0;
+
+        UpdateAsset? selected;
+        for (final key in candidateKeys) {
+          final hit = manifest.assets[key];
+          if (hit != null) {
+            selected = hit;
+            break;
+          }
+        }
+
+        return UpdateCheckResult(
+          currentVersion: cleanCurrent,
+          latestVersion: cleanLatest,
+          hasUpdate: hasUpdate,
+          releaseUrl: manifest.releaseUrl,
+          notes: manifest.notes,
+          asset: selected,
         );
+      } finally {
+        if (ownedClient) httpClient.close();
       }
-
-      final json = jsonDecode(resp.body) as Map<String, dynamic>;
-      final manifest = UpdateManifest.fromJson(json);
-      final cleanCurrent = curVer.replaceFirst(RegExp(r'^[vV]'), '');
-      final cleanLatest = manifest.version.replaceFirst(RegExp(r'^[vV]'), '');
-      final hasUpdate = compareSemver(cleanCurrent, cleanLatest) < 0;
-
-      return UpdateCheckResult(
-        currentVersion: cleanCurrent,
-        latestVersion: cleanLatest,
-        hasUpdate: hasUpdate,
-        releaseUrl: manifest.releaseUrl,
-        notes: manifest.notes,
-        asset: manifest.assets[targetKey],
-      );
-    } finally {
-      if (ownedClient) httpClient.close();
-    }
   }
 
   static Future<UpdateInstallOutcome> downloadAndInstall(

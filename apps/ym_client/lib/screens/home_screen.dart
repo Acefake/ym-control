@@ -1,6 +1,8 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/device.dart';
+import '../services/local_services.dart';
 import '../services/native_bridge.dart';
 import '../services/storage_service.dart';
 import '../services/update_service.dart';
@@ -10,8 +12,13 @@ import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final StorageService storage;
+  final LocalServicesController? localServices;
 
-  const HomeScreen({super.key, required this.storage});
+  const HomeScreen({
+    super.key,
+    required this.storage,
+    this.localServices,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -22,16 +29,22 @@ class _HomeScreenState extends State<HomeScreen> {
   final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
+  late final LocalServicesController _services;
+  late final bool _ownsServices;
+
   ConnectionSettings _settings = const ConnectionSettings();
   List<SavedDevice> _recentDevices = [];
   UpdateCheckResult? _availableUpdate;
   bool _updateDismissed = false;
   bool _obscurePassword = true;
+  bool _obscureHostPassword = false;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
+    _ownsServices = widget.localServices == null;
+    _services = widget.localServices ?? createLocalServicesController();
     _load();
   }
 
@@ -44,6 +57,9 @@ class _HomeScreenState extends State<HomeScreen> {
       _recentDevices = recent;
       _loading = false;
     });
+    if (_services.isDesktopSupported) {
+      _services.ensureLocalServerAndStartHost(settings);
+    }
     if (settings.autoCheckUpdates && settings.updateUrl.trim().isNotEmpty) {
       _checkUpdateSilently(settings.updateUrl);
     }
@@ -66,7 +82,71 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _deviceIdController.dispose();
     _passwordController.dispose();
+    if (_ownsServices) {
+      _services.dispose();
+    }
     super.dispose();
+  }
+
+  Future<void> _updateSettingsAndSyncHost(ConnectionSettings updated) async {
+    await widget.storage.saveSettings(updated);
+    if (!mounted) return;
+    setState(() => _settings = updated);
+    if (_services.isDesktopSupported) {
+      await _services.ensureLocalServerAndStartHost(updated);
+    }
+  }
+
+  Future<void> _copyText(String text, String label) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已复制$label：$text')),
+    );
+  }
+
+  Future<void> _refreshHostPassword() async {
+    final updated = _settings.copyWith(hostPassword: generateHostPassword());
+    await _updateSettingsAndSyncHost(updated);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已刷新随机访问密码')),
+    );
+  }
+
+  void _promptCustomHostPassword() {
+    final controller = TextEditingController(text: _settings.hostPassword);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('设置自定义访问密码'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '访问密码（至少 4 位）',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final next = controller.text.trim();
+              if (next.length < 4) return;
+              Navigator.of(ctx).pop();
+              await _updateSettingsAndSyncHost(
+                _settings.copyWith(hostPassword: next),
+              );
+            },
+            child: const Text('保存并重启被控'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _connectTo(String rawId, String password) {
@@ -103,9 +183,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (updated != null) {
-      await widget.storage.saveSettings(updated);
-      if (!mounted) return;
-      setState(() => _settings = updated);
+      await _updateSettingsAndSyncHost(updated);
     }
   }
 
@@ -114,7 +192,8 @@ class _HomeScreenState extends State<HomeScreen> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('连接到 ${device.alias.isEmpty ? device.formattedId : device.alias}'),
+        title: Text(
+            '连接到 ${device.alias.isEmpty ? device.formattedId : device.alias}'),
         content: TextField(
           controller: pwdController,
           autofocus: true,
@@ -146,6 +225,409 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildStatusPill(BuildContext context, HostServiceStatus status, String label) {
+    Color dotColor;
+    switch (status) {
+      case HostServiceStatus.online:
+        dotColor = const Color(0xFF4ADE80);
+        break;
+      case HostServiceStatus.starting:
+      case HostServiceStatus.reconnecting:
+        dotColor = const Color(0xFFFACC15);
+        break;
+      case HostServiceStatus.error:
+        dotColor = const Color(0xFFFB7185);
+        break;
+      case HostServiceStatus.binaryMissing:
+        dotColor = const Color(0xFF38BDF8);
+        break;
+      case HostServiceStatus.stopped:
+      case HostServiceStatus.unsupported:
+        dotColor = Colors.white54;
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: dotColor.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: dotColor.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 12, color: dotColor, fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildThisDeviceCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final formattedId = formatDeviceId(_settings.hostDeviceId);
+    final isDesktop = _services.isDesktopSupported;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: ListenableBuilder(
+          listenable: _services,
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '允许控制本机',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  if (isDesktop)
+                    Switch(
+                      value: _settings.hostEnabled,
+                      onChanged: (enabled) => _updateSettingsAndSyncHost(
+                        _settings.copyWith(hostEnabled: enabled),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (isDesktop)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: _buildStatusPill(
+                    context,
+                    _services.hostStatus,
+                    _services.hostStatusMessage,
+                  ),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '当前为移动/Web 主控端；在 Windows / macOS 安装打开 YM Control 后，此处会自动显示本机设备控制码与访问密码。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 18),
+              Text(
+                '本机设备控制码',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        formattedId.isEmpty ? '--- --- ---' : formattedId,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.5,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '复制控制码',
+                      onPressed: formattedId.isEmpty
+                          ? null
+                          : () => _copyText(formattedId, '控制码'),
+                      icon: const Icon(Icons.copy_outlined),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '访问密码',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        _obscureHostPassword
+                            ? '•' * _settings.hostPassword.length
+                            : _settings.hostPassword,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _obscureHostPassword ? '显示密码' : '隐藏密码',
+                      onPressed: () => setState(
+                        () => _obscureHostPassword = !_obscureHostPassword,
+                      ),
+                      icon: Icon(
+                        _obscureHostPassword
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '复制密码',
+                      onPressed: _settings.hostPassword.isEmpty
+                          ? null
+                          : () => _copyText(_settings.hostPassword, '访问密码'),
+                      icon: const Icon(Icons.copy_outlined),
+                    ),
+                    IconButton(
+                      tooltip: '刷新随机密码',
+                      onPressed: _refreshHostPassword,
+                      icon: const Icon(Icons.refresh),
+                    ),
+                    IconButton(
+                      tooltip: '自定义密码',
+                      onPressed: _promptCustomHostPassword,
+                      icon: const Icon(Icons.edit_outlined),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '在另一台设备的 YM Control 中输入上方设备控制码和访问密码，即可远程控制本机。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildControlRemoteCard(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '控制远程设备',
+                style: theme.textTheme.titleLarge,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '输入对方显示的设备控制码与访问密码，建立端到端加密会话。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 18),
+              TextFormField(
+                controller: _deviceIdController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '目标设备控制码',
+                  hintText: '例如：100 200 300',
+                  prefixIcon: Icon(Icons.devices),
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) {
+                  final clean = normalizeDeviceId(value ?? '');
+                  if (clean.length < 3) {
+                    return '请输入有效的设备控制码';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _passwordController,
+                obscureText: _obscurePassword,
+                decoration: InputDecoration(
+                  labelText: '访问密码',
+                  prefixIcon: const Icon(Icons.lock_outline),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    onPressed: () => setState(
+                      () => _obscurePassword = !_obscurePassword,
+                    ),
+                    icon: Icon(
+                      _obscurePassword
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                  ),
+                ),
+                validator: (value) {
+                  if ((value ?? '').isEmpty) {
+                    return '请输入访问密码';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: () {
+                  if (_formKey.currentState?.validate() ?? false) {
+                    _connectTo(
+                      _deviceIdController.text,
+                      _passwordController.text,
+                    );
+                  }
+                },
+                icon: const Icon(Icons.play_arrow),
+                label: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text('连接远程桌面'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildServerBar(BuildContext context, String? rustVersion) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: _services,
+      builder: (context, _) {
+        final lanUrl = _services.lanServerUrls.isNotEmpty
+            ? _services.lanServerUrls.first
+            : null;
+        final serverRunning =
+            _services.serverStatus == LocalServerStatus.running;
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.dns_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          _settings.serverUrl,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (_services.isDesktopSupported)
+                        OutlinedButton.icon(
+                          onPressed: () => serverRunning
+                              ? _services.stopLocalServer()
+                              : _services.startLocalServer(),
+                          icon: Icon(
+                            serverRunning ? Icons.stop_circle_outlined : Icons.play_circle_outline,
+                            size: 16,
+                          ),
+                          label: Text(serverRunning ? '停止本机中继' : '启动本机中继'),
+                        ),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: Icon(
+                          rustVersion != null
+                              ? Icons.memory
+                              : Icons.shield_outlined,
+                          size: 16,
+                        ),
+                        label: Text(
+                          rustVersion != null
+                              ? 'Rust Core v$rustVersion'
+                              : 'E2E 加密就绪',
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              if (_services.isDesktopSupported && serverRunning && lanUrl != null) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      '局域网其他设备服务器地址：$lanUrl',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _copyText(lanUrl, '局域网服务器地址'),
+                      icon: const Icon(Icons.copy, size: 14),
+                      label: const Text('复制'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final rustVersion = NativeBridge.rustCoreVersion;
@@ -173,7 +655,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ? const Center(child: CircularProgressIndicator())
           : Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
+                constraints: const BoxConstraints(maxWidth: 1020),
                 child: ListView(
                   padding: const EdgeInsets.all(20),
                   children: [
@@ -203,8 +685,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ),
                               TextButton(
-                                onPressed: () =>
-                                    UpdateDialog.show(context, _availableUpdate!),
+                                onPressed: () => UpdateDialog.show(
+                                    context, _availableUpdate!),
                                 child: const Text('更新'),
                               ),
                               IconButton(
@@ -224,132 +706,28 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 12,
-                        runSpacing: 6,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.dns_outlined, size: 18),
-                              const SizedBox(width: 8),
-                              Text(
-                                _settings.serverUrl,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontFamily: 'monospace',
-                                ),
-                              ),
-                            ],
-                          ),
-                          Chip(
-                            visualDensity: VisualDensity.compact,
-                            avatar: Icon(
-                              rustVersion != null
-                                  ? Icons.memory
-                                  : Icons.shield_outlined,
-                              size: 16,
-                            ),
-                            label: Text(
-                              rustVersion != null
-                                  ? 'Rust Core v$rustVersion'
-                                  : 'E2E 加密就绪',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    _buildServerBar(context, rustVersion),
                     const SizedBox(height: 20),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Form(
-                          key: _formKey,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.maxWidth >= 820) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                '发起远程控制',
-                                style: theme.textTheme.titleLarge,
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '输入被控端显示的设备 ID 与访问密码，建立端到端加密会话。',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(height: 18),
-                              TextFormField(
-                                controller: _deviceIdController,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: '目标设备 ID',
-                                  hintText: '例如：100 200 300',
-                                  prefixIcon: Icon(Icons.devices),
-                                  border: OutlineInputBorder(),
-                                ),
-                                validator: (value) {
-                                  final clean = normalizeDeviceId(value ?? '');
-                                  if (clean.length < 3) {
-                                    return '请输入有效的设备 ID';
-                                  }
-                                  return null;
-                                },
-                              ),
-                              const SizedBox(height: 14),
-                              TextFormField(
-                                controller: _passwordController,
-                                obscureText: _obscurePassword,
-                                decoration: InputDecoration(
-                                  labelText: '访问密码',
-                                  prefixIcon: const Icon(Icons.lock_outline),
-                                  border: const OutlineInputBorder(),
-                                  suffixIcon: IconButton(
-                                    onPressed: () => setState(
-                                      () => _obscurePassword = !_obscurePassword,
-                                    ),
-                                    icon: Icon(
-                                      _obscurePassword
-                                          ? Icons.visibility_outlined
-                                          : Icons.visibility_off_outlined,
-                                    ),
-                                  ),
-                                ),
-                                validator: (value) {
-                                  if ((value ?? '').isEmpty) {
-                                    return '请输入访问密码';
-                                  }
-                                  return null;
-                                },
-                              ),
-                              const SizedBox(height: 18),
-                              FilledButton.icon(
-                                onPressed: () {
-                                  if (_formKey.currentState?.validate() ?? false) {
-                                    _connectTo(
-                                      _deviceIdController.text,
-                                      _passwordController.text,
-                                    );
-                                  }
-                                },
-                                icon: const Icon(Icons.play_arrow),
-                                label: const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 12),
-                                  child: Text('连接远程桌面'),
-                                ),
-                              ),
+                              Expanded(child: _buildThisDeviceCard(context)),
+                              const SizedBox(width: 16),
+                              Expanded(child: _buildControlRemoteCard(context)),
                             ],
-                          ),
-                        ),
-                      ),
+                          );
+                        }
+                        return Column(
+                          children: [
+                            _buildThisDeviceCard(context),
+                            const SizedBox(height: 16),
+                            _buildControlRemoteCard(context),
+                          ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 24),
                     Text(
