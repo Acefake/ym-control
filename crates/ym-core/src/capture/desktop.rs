@@ -82,10 +82,12 @@ fn capture_monitor(monitor: &Monitor) -> anyhow::Result<CapturedFrame> {
     let pixel_count = width as usize * height as usize;
     let mut rgb = Vec::with_capacity(pixel_count * 3);
 
-    for chunk in rgba.chunks_exact(4).take(pixel_count) {
-        rgb.push(chunk[0]);
-        rgb.push(chunk[1]);
-        rgb.push(chunk[2]);
+    let count = pixel_count.min(rgba.len() / 4);
+    for i in 0..count {
+        let s = i * 4;
+        rgb.push(rgba[s]);
+        rgb.push(rgba[s + 1]);
+        rgb.push(rgba[s + 2]);
     }
 
     Ok(CapturedFrame { width, height, rgb })
