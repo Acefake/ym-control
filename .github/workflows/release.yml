@@ -38,7 +38,7 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$ver" >> $env:GITHUB_OUTPUT
       - name: Build Rust binaries and FFI
-        run: cargo build --release --bin ym-server --bin ym-host -p ym-ffi
+        run: cargo build --release -p ym-server -p ym-host -p ym-ffi
       - name: Build Flutter Windows client
         working-directory: apps/ym_client
         run: |
@@ -108,7 +108,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build Rust binaries and FFI
-        run: cargo build --release --bin ym-server --bin ym-host -p ym-ffi
+        run: cargo build --release -p ym-server -p ym-host -p ym-ffi
       - name: Build Flutter macOS client
         working-directory: apps/ym_client
         run: |
@@ -157,7 +157,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build Linux Rust binaries and FFI
-        run: cargo build --release --bin ym-server --bin ym-host -p ym-ffi
+        run: cargo build --release -p ym-server -p ym-host -p ym-ffi
       - name: Package Linux bundle
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
