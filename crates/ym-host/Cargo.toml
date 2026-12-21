@@ -1,0 +1,16 @@
+[package]
+name = "ym-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Controlled host daemon/CLI for ym-control"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ym-core.workspace = true
+ym-protocol.workspace = true
