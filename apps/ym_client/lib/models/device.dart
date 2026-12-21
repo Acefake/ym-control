@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'version.dart';
+
 enum TouchInputMode {
   directTouch,
   trackpad,
@@ -80,12 +82,16 @@ class ConnectionSettings {
   final String viewerName;
   final String presetId;
   final TouchInputMode touchMode;
+  final String updateUrl;
+  final bool autoCheckUpdates;
 
   const ConnectionSettings({
     this.serverUrl = 'ws://127.0.0.1:21115/ws',
     this.viewerName = 'ym-client',
     this.presetId = 'balanced',
     this.touchMode = TouchInputMode.directTouch,
+    this.updateUrl = ymDefaultUpdateUrl,
+    this.autoCheckUpdates = true,
   });
 
   QualityPreset get preset => QualityPreset.byId(presetId);
@@ -95,12 +101,16 @@ class ConnectionSettings {
     String? viewerName,
     String? presetId,
     TouchInputMode? touchMode,
+    String? updateUrl,
+    bool? autoCheckUpdates,
   }) {
     return ConnectionSettings(
       serverUrl: serverUrl ?? this.serverUrl,
       viewerName: viewerName ?? this.viewerName,
       presetId: presetId ?? this.presetId,
       touchMode: touchMode ?? this.touchMode,
+      updateUrl: updateUrl ?? this.updateUrl,
+      autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
     );
   }
 }

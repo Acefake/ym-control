@@ -1,0 +1,281 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Determine version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          if (-not $tag -or $tag -eq "main") { $tag = "v0.1.0" }
+          $ver = $tag.TrimStart("v", "V")
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+      - name: Build Rust binaries and FFI
+        run: cargo build --release --bin ym-server --bin ym-host -p ym-ffi
+      - name: Build Flutter Windows client
+        working-directory: apps/ym_client
+        run: |
+          flutter pub get
+          flutter build windows --release --dart-define=YM_APP_VERSION=${{ steps.meta.outputs.version }}
+      - name: Package Windows bundle
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $stage = "dist\ym-control-$tag-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Recurse -Force "apps\ym_client\build\windows\x64\runner\Release\*" $stage
+          Copy-Item -Force "target\release\ym_ffi.dll" $stage
+          Copy-Item -Force "target\release\ym-host.exe" $stage
+          Copy-Item -Force "target\release\ym-server.exe" $stage
+          @'
+          @echo off
+          cd /d "%~dp0"
+          ym-server.exe --ws-addr 0.0.0.0:21115 --udp-addr 0.0.0.0:21116
+          pause
+          '@ | Set-Content -Path "$stage\start-server.bat" -Encoding ASCII
+          @'
+          @echo off
+          cd /d "%~dp0"
+          set /p SERVER_URL=Enter Server WebSocket URL [ws://127.0.0.1:21115/ws]: 
+          if "%SERVER_URL%"=="" set SERVER_URL=ws://127.0.0.1:21115/ws
+          ym-host.exe --server "%SERVER_URL%"
+          pause
+          '@ | Set-Content -Path "$stage\start-host.bat" -Encoding ASCII
+          @'
+          ym-control Windows Bundle
+          =========================
+          - ym_client.exe     : Remote control viewer GUI (auto-update built in)
+          - ym-host.exe       : Host agent (run start-host.bat or ym-host.exe --help)
+          - ym-server.exe     : Self-hosted signaling/relay server (run start-server.bat)
+          - ym_ffi.dll        : Native Rust E2E crypto library
+          '@ | Set-Content -Path "$stage\README.txt" -Encoding UTF8
+
+          New-Item -ItemType Directory -Force -Path "out" | Out-Null
+          $zipName = "ym-control-$tag-windows-x64.zip"
+          $zipPath = "out\$zipName"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Set-Content -Path "$zipPath.sha256" -Encoding ASCII
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: out/*
+
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Determine version
+        id: meta
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.0"; fi
+          VER="${TAG#v}"
+          VER="${VER#V}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Build Rust binaries and FFI
+        run: cargo build --release --bin ym-server --bin ym-host -p ym-ffi
+      - name: Build Flutter macOS client
+        working-directory: apps/ym_client
+        run: |
+          flutter pub get
+          flutter build macos --release --dart-define=YM_APP_VERSION=${{ steps.meta.outputs.version }}
+      - name: Package macOS bundle
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          STAGE="dist/ym-control-$TAG-macos-arm64"
+          mkdir -p "$STAGE" out
+          cp -R "apps/ym_client/build/macos/Build/Products/Release/ym_client.app" "$STAGE/"
+          cp "target/release/libym_ffi.dylib" "$STAGE/"
+          cp "target/release/ym-host" "$STAGE/"
+          cp "target/release/ym-server" "$STAGE/"
+          chmod +x "$STAGE/ym-host" "$STAGE/ym-server"
+          TAR_NAME="ym-control-$TAG-macos-arm64.tar.gz"
+          tar -czf "out/$TAR_NAME" -C "dist" "ym-control-$TAG-macos-arm64"
+          HASH="$(shasum -a 256 "out/$TAR_NAME" | awk '{print $1}')"
+          echo "$HASH  $TAR_NAME" > "out/$TAR_NAME.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: out/*
+
+  build-linux-and-mobile:
+    name: Build Linux, Android APK, and Web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Determine version
+        id: meta
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.0"; fi
+          VER="${TAG#v}"
+          VER="${VER#V}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Build Linux Rust binaries and FFI
+        run: cargo build --release --bin ym-server --bin ym-host -p ym-ffi
+      - name: Package Linux bundle
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          STAGE="dist/ym-control-$TAG-linux-x64"
+          mkdir -p "$STAGE" out
+          cp "target/release/ym-server" "$STAGE/"
+          cp "target/release/ym-host" "$STAGE/"
+          cp "target/release/libym_ffi.so" "$STAGE/"
+          chmod +x "$STAGE/ym-server" "$STAGE/ym-host"
+          TAR_NAME="ym-control-$TAG-linux-x64.tar.gz"
+          tar -czf "out/$TAR_NAME" -C "dist" "ym-control-$TAG-linux-x64"
+          HASH="$(sha256sum "out/$TAR_NAME" | awk '{print $1}')"
+          echo "$HASH  $TAR_NAME" > "out/$TAR_NAME.sha256"
+      - name: Build Android APK and Web release
+        working-directory: apps/ym_client
+        run: |
+          flutter pub get
+          flutter build apk --release --dart-define=YM_APP_VERSION=${{ steps.meta.outputs.version }}
+          flutter build web --release --dart-define=YM_APP_VERSION=${{ steps.meta.outputs.version }}
+      - name: Package Android and Web artifacts
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p out
+          APK_NAME="ym-control-$TAG-android.apk"
+          cp "apps/ym_client/build/app/outputs/flutter-apk/app-release.apk" "out/$APK_NAME"
+          echo "$(sha256sum "out/$APK_NAME" | awk '{print $1}')  $APK_NAME" > "out/$APK_NAME.sha256"
+          WEB_NAME="ym-control-$TAG-web.zip"
+          (cd apps/ym_client/build/web && zip -r "../../../../out/$WEB_NAME" .)
+          echo "$(sha256sum "out/$WEB_NAME" | awk '{print $1}')  $WEB_NAME" > "out/$WEB_NAME.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-mobile-web
+          path: out/*
+
+  publish-release:
+    name: Publish GitHub Release & latest.json
+    needs: [build-windows, build-macos, build-linux-and-mobile]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate latest.json and SHA256SUMS.txt
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, json, os, pathlib
+
+          tag = os.environ["RELEASE_TAG"]
+          if not tag or tag == "main":
+              tag = "v0.1.0"
+          version = tag.lstrip("vV")
+          repo = os.environ["REPO"]
+          base_dl = f"https://github.com/{repo}/releases/download/{tag}"
+          release_url = f"https://github.com/{repo}/releases/tag/{tag}"
+
+          assets_dir = pathlib.Path("release-assets")
+          files = sorted(
+              p for p in assets_dir.iterdir()
+              if p.is_file() and not p.name.endswith(".sha256")
+          )
+
+          platform_map = {}
+          sha_lines = []
+
+          def detect_platform(name: str):
+              if name.endswith("-windows-x64.zip"):
+                  return "windows-x64"
+              if name.endswith("-macos-arm64.tar.gz"):
+                  return "macos-arm64"
+              if name.endswith("-linux-x64.tar.gz"):
+                  return "linux-x64"
+              if name.endswith("-android.apk"):
+                  return "android"
+              if name.endswith("-web.zip"):
+                  return "web"
+              return None
+
+          for p in files:
+              digest = hashlib.sha256(p.read_bytes()).hexdigest()
+              sha_lines.append(f"{digest}  {p.name}")
+              key = detect_platform(p.name)
+              if key:
+                  platform_map[key] = {
+                      "name": p.name,
+                      "url": f"{base_dl}/{p.name}",
+                      "sha256": digest,
+                  }
+
+          manifest = {
+              "version": version,
+              "tag": tag,
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "release_url": release_url,
+              "notes": f"ym-control {tag} multi-platform release with built-in auto-update.",
+              "assets": platform_map,
+          }
+
+          (assets_dir / "latest.json").write_text(
+              json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+              encoding="utf-8",
+          )
+          (assets_dir / "SHA256SUMS.txt").write_text(
+              "\n".join(sha_lines) + "\n",
+              encoding="utf-8",
+          )
+          print(json.dumps(manifest, indent=2, ensure_ascii=False))
+          PY
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "ym-control ${{ inputs.tag || github.ref_name }}"
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release-assets/*

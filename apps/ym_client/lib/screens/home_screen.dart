@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../models/device.dart';
 import '../services/native_bridge.dart';
 import '../services/storage_service.dart';
+import '../services/update_service.dart';
+import '../widgets/update_dialog.dart';
 import 'session_screen.dart';
 import 'settings_screen.dart';
 
@@ -22,6 +24,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   ConnectionSettings _settings = const ConnectionSettings();
   List<SavedDevice> _recentDevices = [];
+  UpdateCheckResult? _availableUpdate;
+  bool _updateDismissed = false;
   bool _obscurePassword = true;
   bool _loading = true;
 
@@ -40,6 +44,22 @@ class _HomeScreenState extends State<HomeScreen> {
       _recentDevices = recent;
       _loading = false;
     });
+    if (settings.autoCheckUpdates && settings.updateUrl.trim().isNotEmpty) {
+      _checkUpdateSilently(settings.updateUrl);
+    }
+  }
+
+  Future<void> _checkUpdateSilently(String url) async {
+    try {
+      final res = await UpdateService.checkForUpdate(url);
+      if (!mounted || !res.hasUpdate) return;
+      setState(() {
+        _availableUpdate = res;
+        _updateDismissed = false;
+      });
+    } catch (_) {
+      // Ignore silent background update check failures (e.g., offline / no release yet).
+    }
   }
 
   @override
@@ -157,6 +177,53 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ListView(
                   padding: const EdgeInsets.all(20),
                   children: [
+                    if (_availableUpdate != null && !_updateDismissed) ...[
+                      Material(
+                        color: theme.colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(14),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.system_update_alt,
+                                color: theme.colorScheme.onPrimaryContainer,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '发现新版本 v${_availableUpdate!.latestVersion}（当前 v${_availableUpdate!.currentVersion}）',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.onPrimaryContainer,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    UpdateDialog.show(context, _availableUpdate!),
+                                child: const Text('更新'),
+                              ),
+                              IconButton(
+                                tooltip: '忽略',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () =>
+                                    setState(() => _updateDismissed = true),
+                                icon: Icon(
+                                  Icons.close,
+                                  size: 18,
+                                  color: theme.colorScheme.onPrimaryContainer,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(

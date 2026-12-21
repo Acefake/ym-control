@@ -88,6 +88,42 @@ flutter run -d chrome   # 或 macos / windows / linux / android / ios
 | iOS | ✅ 触控直击 / 触控板双模式 | 🚧 Phase 2（`ReplayKit` 共享画面；受 iOS 系统限制不支持第三方全局触控注入） |
 | Web | ✅ 浏览器免安装直连 | — |
 
+## 下载预编译发行版（GitHub Releases）
+
+每次推送 `v*` 标签或手动触发 `.github/workflows/release.yml` 后，CI 会自动构建并发布全平台发行包（含 `latest.json` 更新清单与 `SHA256SUMS.txt`）：
+
+- **Windows (`x64`)**：`ym-control-vX.Y.Z-windows-x64.zip`（含 `ym_client.exe`、`ym-host.exe`、`ym-server.exe`、`ym_ffi.dll` 与启动脚本）
+- **macOS (`arm64`)**：`ym-control-vX.Y.Z-macos-arm64.tar.gz`（含 `ym_client.app`、`ym-host`、`ym-server`、`libym_ffi.dylib`）
+- **Linux (`x64`)**：`ym-control-vX.Y.Z-linux-x64.tar.gz`（含 `ym-server`、`ym-host`、`libym_ffi.so`）
+- **Android**：`ym-control-vX.Y.Z-android.apk`
+- **Web**：`ym-control-vX.Y.Z-web.zip`
+
+下载地址：[GitHub Releases](https://github.com/Acefake/ym-control/releases/latest)
+
+## 自动更新
+
+所有组件默认指向 `https://github.com/Acefake/ym-control/releases/latest/download/latest.json`，下载后强制执行 **SHA-256 校验**，防止损坏或篡改：
+
+- **被控端 / 服务端 CLI（`ym-host` / `ym-server`）**：
+  ```bash
+  # 检查是否有新版本
+  ym-host --check-update
+
+  # 立即下载、校验并替换当前可执行文件
+  ym-host --self-update
+
+  # 启动时自动检测更新并重启切换（适合长期挂机）
+  ym-host --auto-update --server ws://<服务器IP>:21115/ws
+
+  # 自定义镜像源 / 私有发布源
+  ym-host --update-url https://mirror.example.com/ym-control/latest.json --check-update
+  ```
+- **Flutter 客户端（`ym_client`）**：
+  - 启动时默认后台静默检查更新，发现新版本会在首页顶部显示横幅，点击 **更新** 可查看更新日志并一键下载安装；
+  - **Windows / macOS**：下载并校验后自动启动分离脚本替换并重启；
+  - **Android**：下载并校验后通过 `FileProvider` 拉起系统 APK 安装器；
+  - 可在 **设置 → 应用更新** 中关闭自动检查或替换为自定义 `latest.json` 地址。
+
 ## 开发与测试
 
 ```bash

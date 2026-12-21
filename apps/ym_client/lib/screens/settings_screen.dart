@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/device.dart';
+import '../models/version.dart';
+import '../services/update_service.dart';
+import '../widgets/update_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   final ConnectionSettings initial;
@@ -14,27 +17,56 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _serverController;
   late final TextEditingController _nameController;
+  late final TextEditingController _updateUrlController;
   late String _presetId;
   late TouchInputMode _touchMode;
+  late bool _autoCheckUpdates;
+  bool _checkingUpdate = false;
 
   @override
   void initState() {
     super.initState();
     _serverController = TextEditingController(text: widget.initial.serverUrl);
     _nameController = TextEditingController(text: widget.initial.viewerName);
+    _updateUrlController = TextEditingController(text: widget.initial.updateUrl);
     _presetId = widget.initial.presetId;
     _touchMode = widget.initial.touchMode;
+    _autoCheckUpdates = widget.initial.autoCheckUpdates;
   }
 
   @override
   void dispose() {
     _serverController.dispose();
     _nameController.dispose();
+    _updateUrlController.dispose();
     super.dispose();
+  }
+
+  Future<void> _checkNow() async {
+    setState(() => _checkingUpdate = true);
+    try {
+      final res = await UpdateService.checkForUpdate(_updateUrlController.text);
+      if (!mounted) return;
+      if (res.hasUpdate) {
+        await UpdateDialog.show(context, res);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('当前已是最新版本（v${res.currentVersion}）')),
+        );
+      }
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('检查更新失败：$err')),
+      );
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('连接设置'),
@@ -47,6 +79,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   viewerName: _nameController.text.trim(),
                   presetId: _presetId,
                   touchMode: _touchMode,
+                  updateUrl: _updateUrlController.text.trim(),
+                  autoCheckUpdates: _autoCheckUpdates,
                 ),
               );
             },
@@ -79,7 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 24),
               Text(
                 '默认画质与帧率',
-                style: Theme.of(context).textTheme.titleMedium,
+                style: theme.textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
               Wrap(
@@ -96,7 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 24),
               Text(
                 '移动端默认触控模式',
-                style: Theme.of(context).textTheme.titleMedium,
+                style: theme.textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
               SegmentedButton<TouchInputMode>(
@@ -116,6 +150,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onSelectionChanged: (selection) {
                   setState(() => _touchMode = selection.first);
                 },
+              ),
+              const SizedBox(height: 28),
+              const Divider(),
+              const SizedBox(height: 16),
+              Text(
+                '应用更新',
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '当前版本：v$ymAppVersion',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('启动时自动检查更新'),
+                value: _autoCheckUpdates,
+                onChanged: (v) => setState(() => _autoCheckUpdates = v),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _updateUrlController,
+                decoration: const InputDecoration(
+                  labelText: '更新清单 URL (latest.json)',
+                  hintText: ymDefaultUpdateUrl,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: _checkingUpdate ? null : _checkNow,
+                  icon: _checkingUpdate
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh, size: 18),
+                  label: Text(_checkingUpdate ? '检查中...' : '立即检查更新'),
+                ),
               ),
             ],
           ),

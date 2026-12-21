@@ -8,13 +8,20 @@ description = "Core screen capture, codec, input injection, host engine, and vie
 
 [dependencies]
 anyhow.workspace = true
+flate2.workspace = true
 futures-util.workspace = true
+hex.workspace = true
 jpeg-encoder.workspace = true
+reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 tracing.workspace = true
 ym-protocol.workspace = true
+zip.workspace = true
 zune-jpeg.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -25,4 +32,5 @@ xcap = "0.3"
 enigo = "0.6"
 
 [dev-dependencies]
+axum.workspace = true
 ym-server.workspace = true
