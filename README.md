@@ -39,7 +39,13 @@ flowchart LR
 ### 1. 一键启动自建服务端 + 虚拟被控端
 
 ```bash
+# macOS / Linux
 ./scripts/run_demo.sh
+```
+
+```powershell
+# Windows (PowerShell)
+.\scripts\run_demo.ps1
 ```
 
 脚本会启动：

@@ -1,36 +1,94 @@
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::thread;
+
 use anyhow::Context;
 use xcap::Monitor;
 use ym_protocol::DisplayInfo;
 
 use super::{CapturedFrame, ScreenCapturer};
 
+/// Dedicated-thread wrapper around `xcap::Monitor` because Windows `HMONITOR` contains
+/// a raw `*mut c_void` pointer (`!Send`). Keeping `Monitor` pinned to its creating thread
+/// keeps `DesktopCapturer` safely `Send` with zero `unsafe` code.
 pub struct DesktopCapturer {
-    monitor: Monitor,
     info: DisplayInfo,
+    req_tx: SyncSender<()>,
+    resp_rx: Receiver<anyhow::Result<CapturedFrame>>,
 }
 
 impl DesktopCapturer {
     pub fn new() -> anyhow::Result<Self> {
-        let mut monitors = Monitor::all().context("failed to enumerate monitors")?;
-        if monitors.is_empty() {
-            anyhow::bail!("no monitors found");
-        }
-        let index = monitors.iter().position(|m| m.is_primary()).unwrap_or(0);
-        let monitor = monitors.swap_remove(index);
+        let (init_tx, init_rx) = mpsc::channel::<anyhow::Result<DisplayInfo>>();
+        let (req_tx, req_rx) = mpsc::sync_channel::<()>(0);
+        let (resp_tx, resp_rx) = mpsc::sync_channel::<anyhow::Result<CapturedFrame>>(0);
 
-        let width = monitor.width().min(u16::MAX as u32) as u16;
-        let height = monitor.height().min(u16::MAX as u32) as u16;
-        let info = DisplayInfo {
-            index: index as u32,
-            name: monitor.name().to_owned(),
-            width,
-            height,
-            is_primary: monitor.is_primary(),
-            scale_factor: monitor.scale_factor(),
-        };
+        thread::Builder::new()
+            .name("ym-desktop-capture".into())
+            .spawn(move || {
+                let mut monitors = match Monitor::all().context("failed to enumerate monitors") {
+                    Ok(m) => m,
+                    Err(err) => {
+                        let _ = init_tx.send(Err(err));
+                        return;
+                    }
+                };
+                if monitors.is_empty() {
+                    let _ = init_tx.send(Err(anyhow::anyhow!("no monitors found")));
+                    return;
+                }
 
-        Ok(Self { monitor, info })
+                let index = monitors.iter().position(|m| m.is_primary()).unwrap_or(0);
+                let monitor = monitors.swap_remove(index);
+                let info = DisplayInfo {
+                    index: index as u32,
+                    name: monitor.name().to_owned(),
+                    width: monitor.width().min(u16::MAX as u32) as u16,
+                    height: monitor.height().min(u16::MAX as u32) as u16,
+                    is_primary: monitor.is_primary(),
+                    scale_factor: monitor.scale_factor(),
+                };
+                if init_tx.send(Ok(info)).is_err() {
+                    return;
+                }
+
+                while req_rx.recv().is_ok() {
+                    let result = capture_monitor(&monitor);
+                    if resp_tx.send(result).is_err() {
+                        break;
+                    }
+                }
+            })
+            .context("failed to spawn desktop capture worker thread")?;
+
+        let info = init_rx
+            .recv()
+            .context("desktop capture thread exited during init")??;
+
+        Ok(Self {
+            info,
+            req_tx,
+            resp_rx,
+        })
     }
+}
+
+fn capture_monitor(monitor: &Monitor) -> anyhow::Result<CapturedFrame> {
+    let image = monitor
+        .capture_image()
+        .context("monitor capture_image failed")?;
+    let width = image.width().min(u16::MAX as u32) as u16;
+    let height = image.height().min(u16::MAX as u32) as u16;
+    let rgba = image.as_raw();
+    let pixel_count = width as usize * height as usize;
+    let mut rgb = Vec::with_capacity(pixel_count * 3);
+
+    for chunk in rgba.chunks_exact(4).take(pixel_count) {
+        rgb.push(chunk[0]);
+        rgb.push(chunk[1]);
+        rgb.push(chunk[2]);
+    }
+
+    Ok(CapturedFrame { width, height, rgb })
 }
 
 impl ScreenCapturer for DesktopCapturer {
@@ -39,25 +97,15 @@ impl ScreenCapturer for DesktopCapturer {
     }
 
     fn capture(&mut self) -> anyhow::Result<CapturedFrame> {
-        let image = self
-            .monitor
-            .capture_image()
-            .context("monitor capture_image failed")?;
-        let width = image.width().min(u16::MAX as u32) as u16;
-        let height = image.height().min(u16::MAX as u32) as u16;
-        let rgba = image.as_raw();
-        let pixel_count = width as usize * height as usize;
-        let mut rgb = Vec::with_capacity(pixel_count * 3);
-
-        for chunk in rgba.chunks_exact(4).take(pixel_count) {
-            rgb.push(chunk[0]);
-            rgb.push(chunk[1]);
-            rgb.push(chunk[2]);
-        }
-
-        self.info.width = width;
-        self.info.height = height;
-
-        Ok(CapturedFrame { width, height, rgb })
+        self.req_tx
+            .send(())
+            .context("desktop capture worker thread stopped")?;
+        let frame = self
+            .resp_rx
+            .recv()
+            .context("desktop capture worker thread dropped response")??;
+        self.info.width = frame.width;
+        self.info.height = frame.height;
+        Ok(frame)
     }
 }

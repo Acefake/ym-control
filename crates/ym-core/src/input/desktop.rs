@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
 use std::thread;
 
 use anyhow::Context;
@@ -17,7 +18,7 @@ struct InputCommand {
 /// Dedicated-thread wrapper around `enigo::Enigo` so input injection is safely `Send + Sync`
 /// on Windows and macOS.
 pub struct DesktopInputInjector {
-    tx: Sender<InputCommand>,
+    tx: Mutex<Sender<InputCommand>>,
 }
 
 impl DesktopInputInjector {
@@ -51,7 +52,7 @@ impl DesktopInputInjector {
             .recv()
             .context("desktop input thread exited during init")??;
 
-        Ok(Self { tx })
+        Ok(Self { tx: Mutex::new(tx) })
     }
 }
 
@@ -62,11 +63,13 @@ impl InputInjector for DesktopInputInjector {
         screen_width: u16,
         screen_height: u16,
     ) -> anyhow::Result<()> {
-        let _ = self.tx.send(InputCommand {
-            event: event.clone(),
-            screen_width,
-            screen_height,
-        });
+        if let Ok(tx) = self.tx.lock() {
+            let _ = tx.send(InputCommand {
+                event: event.clone(),
+                screen_width,
+                screen_height,
+            });
+        }
         Ok(())
     }
 }

@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
 use std::thread;
 
 use anyhow::Context;
@@ -21,7 +22,7 @@ struct X11Command {
 }
 
 pub struct LinuxX11InputInjector {
-    tx: Sender<X11Command>,
+    tx: Mutex<Sender<X11Command>>,
 }
 
 impl LinuxX11InputInjector {
@@ -44,7 +45,7 @@ impl LinuxX11InputInjector {
             })
             .context("failed to spawn X11 input worker thread")?;
 
-        Ok(Self { tx })
+        Ok(Self { tx: Mutex::new(tx) })
     }
 }
 
@@ -55,11 +56,13 @@ impl InputInjector for LinuxX11InputInjector {
         screen_width: u16,
         screen_height: u16,
     ) -> anyhow::Result<()> {
-        let _ = self.tx.send(X11Command {
-            event: event.clone(),
-            screen_width,
-            screen_height,
-        });
+        if let Ok(tx) = self.tx.lock() {
+            let _ = tx.send(X11Command {
+                event: event.clone(),
+                screen_width,
+                screen_height,
+            });
+        }
         Ok(())
     }
 }
