@@ -1,0 +1,14 @@
+services:
+  ym-server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.server
+    container_name: ym-server
+    restart: unless-stopped
+    ports:
+      - "21115:21115/tcp"
+      - "21116:21116/udp"
+    environment:
+      YM_WS_ADDR: "0.0.0.0:21115"
+      YM_UDP_ADDR: "0.0.0.0:21116"
+      RUST_LOG: "info"

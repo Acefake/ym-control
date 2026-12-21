@@ -1,0 +1,26 @@
+# Rust
+/target
+**/*.rs.bk
+*.pdb
+
+# Flutter / Dart
+apps/ym_client/build/
+apps/ym_client/.dart_tool/
+apps/ym_client/.flutter-plugins
+apps/ym_client/.flutter-plugins-dependencies
+apps/ym_client/.packages
+apps/ym_client/pubspec.lock
+
+# Generated native libraries
+*.so
+*.dylib
+*.dll
+*.a
+*.lib
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
