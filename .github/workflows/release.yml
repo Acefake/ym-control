@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Release tag (e.g. v0.1.1)"
         required: true
         type: string
 
@@ -19,7 +19,7 @@ env:
 
 jobs:
   build-windows:
-    name: Build Windows (x64)
+    name: Build Windows (x64 Installer + Portable)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ inputs.tag || github.ref_name }}"
-          if (-not $tag -or $tag -eq "main") { $tag = "v0.1.0" }
+          if (-not $tag -or $tag -eq "main") { $tag = "v0.1.1" }
           $ver = $tag.TrimStart("v", "V")
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$ver" >> $env:GITHUB_OUTPUT
@@ -44,7 +44,7 @@ jobs:
         run: |
           flutter pub get
           flutter build windows --release --dart-define=YM_APP_VERSION=${{ steps.meta.outputs.version }}
-      - name: Package Windows bundle
+      - name: Stage and package Windows portable zip
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
@@ -71,9 +71,9 @@ jobs:
           @'
           ym-control Windows Bundle
           =========================
-          - ym_client.exe     : Remote control viewer GUI (auto-update built in)
-          - ym-host.exe       : Host agent (run start-host.bat or ym-host.exe --help)
-          - ym-server.exe     : Self-hosted signaling/relay server (run start-server.bat)
+          - ym_client.exe     : GUI app (shows your Device Control Code & Password automatically)
+          - ym-host.exe       : Host agent (managed automatically by ym_client.exe, or run standalone)
+          - ym-server.exe     : Self-hosted signaling/relay server (auto-started for local 127.0.0.1)
           - ym_ffi.dll        : Native Rust E2E crypto library
           '@ | Set-Content -Path "$stage\README.txt" -Encoding UTF8
 
@@ -83,13 +83,36 @@ jobs:
           Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
           $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
           "$hash  $zipName" | Set-Content -Path "$zipPath.sha256" -Encoding ASCII
+      - name: Build Windows Inno Setup installer (.exe)
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $stageFull = (Resolve-Path "dist\ym-control-$tag-windows-x64").Path
+          $outFull = (Resolve-Path "out").Path
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Host "Installing Inno Setup via Chocolatey..."
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            $found = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($found) { $iscc = $found.Source } else { throw "ISCC.exe not found after install" }
+          }
+          $baseName = "ym-control-$tag-windows-x64-setup"
+          & $iscc "/DMyAppVersion=$ver" "/DSourceDir=$stageFull" "/O$outFull" "/F$baseName" "installer\windows\ym-control.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exeName = "$baseName.exe"
+          $exePath = "out\$exeName"
+          $hash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $exeName" | Set-Content -Path "$exePath.sha256" -Encoding ASCII
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
           path: out/*
 
   build-macos:
-    name: Build macOS (arm64)
+    name: Build macOS (arm64 DMG + Portable)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -102,7 +125,7 @@ jobs:
         id: meta
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.0"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.1"; fi
           VER="${TAG#v}"
           VER="${VER#V}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -114,20 +137,34 @@ jobs:
         run: |
           flutter pub get
           flutter build macos --release --dart-define=YM_APP_VERSION=${{ steps.meta.outputs.version }}
-      - name: Package macOS bundle
+      - name: Embed binaries and package macOS DMG + tar.gz
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          APP_SRC="apps/ym_client/build/macos/Build/Products/Release/ym_client.app"
           STAGE="dist/ym-control-$TAG-macos-arm64"
-          mkdir -p "$STAGE" out
-          cp -R "apps/ym_client/build/macos/Build/Products/Release/ym_client.app" "$STAGE/"
+          DMG_STAGE="dmg_stage"
+          mkdir -p "$STAGE" "$DMG_STAGE" out
+
+          cp -R "$APP_SRC" "$STAGE/ym_client.app"
+          # Embed helper binaries inside the .app bundle so the GUI launches them automatically
+          cp "target/release/libym_ffi.dylib" "$STAGE/ym_client.app/Contents/MacOS/"
+          cp "target/release/ym-host" "$STAGE/ym_client.app/Contents/MacOS/"
+          cp "target/release/ym-server" "$STAGE/ym_client.app/Contents/MacOS/"
+          chmod +x "$STAGE/ym_client.app/Contents/MacOS/ym-host" "$STAGE/ym_client.app/Contents/MacOS/ym-server"
+          # Also keep standalone copies in the portable tarball
           cp "target/release/libym_ffi.dylib" "$STAGE/"
           cp "target/release/ym-host" "$STAGE/"
           cp "target/release/ym-server" "$STAGE/"
-          chmod +x "$STAGE/ym-host" "$STAGE/ym-server"
+
           TAR_NAME="ym-control-$TAG-macos-arm64.tar.gz"
           tar -czf "out/$TAR_NAME" -C "dist" "ym-control-$TAG-macos-arm64"
-          HASH="$(shasum -a 256 "out/$TAR_NAME" | awk '{print $1}')"
-          echo "$HASH  $TAR_NAME" > "out/$TAR_NAME.sha256"
+          echo "$(shasum -a 256 "out/$TAR_NAME" | awk '{print $1}')  $TAR_NAME" > "out/$TAR_NAME.sha256"
+
+          cp -R "$STAGE/ym_client.app" "$DMG_STAGE/ym_client.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          DMG_NAME="ym-control-$TAG-macos-arm64.dmg"
+          hdiutil create -volname "YM Control $TAG" -srcfolder "$DMG_STAGE" -ov -format UDZO "out/$DMG_NAME"
+          echo "$(shasum -a 256 "out/$DMG_NAME" | awk '{print $1}')  $DMG_NAME" > "out/$DMG_NAME.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-arm64
@@ -151,7 +188,7 @@ jobs:
         id: meta
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.0"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.1"; fi
           VER="${TAG#v}"
           VER="${VER#V}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -212,7 +249,7 @@ jobs:
 
           tag = os.environ["RELEASE_TAG"]
           if not tag or tag == "main":
-              tag = "v0.1.0"
+              tag = "v0.1.1"
           version = tag.lstrip("vV")
           repo = os.environ["REPO"]
           base_dl = f"https://github.com/{repo}/releases/download/{tag}"
@@ -228,8 +265,12 @@ jobs:
           sha_lines = []
 
           def detect_platform(name: str):
+              if name.endswith("-windows-x64-setup.exe"):
+                  return "windows-x64-setup"
               if name.endswith("-windows-x64.zip"):
                   return "windows-x64"
+              if name.endswith("-macos-arm64.dmg"):
+                  return "macos-arm64-dmg"
               if name.endswith("-macos-arm64.tar.gz"):
                   return "macos-arm64"
               if name.endswith("-linux-x64.tar.gz"):
@@ -256,7 +297,7 @@ jobs:
               "tag": tag,
               "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "release_url": release_url,
-              "notes": f"ym-control {tag} multi-platform release with built-in auto-update.",
+              "notes": f"ym-control {tag} with Windows/macOS installers, built-in Device Control Code UI, and SHA-256 verified auto-update.",
               "assets": platform_map,
           }
 

@@ -4,6 +4,8 @@ import 'update_installer_web.dart'
 
 String currentPlatformKey() => impl.currentPlatformKeyImpl();
 
+List<String> preferredPlatformKeys() => impl.preferredPlatformKeysImpl();
+
 Future<UpdateInstallOutcome> downloadAndInstallUpdate(
   UpdateAsset asset,
   void Function(double progress, String stage) onProgress,

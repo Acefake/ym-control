@@ -19,6 +19,21 @@ String currentPlatformKeyImpl() {
   return 'unknown';
 }
 
+List<String> preferredPlatformKeysImpl() {
+  if (Platform.isWindows) {
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final hasUninstaller = File('$exeDir\\unins000.exe').existsSync();
+    return hasUninstaller
+        ? const ['windows-x64-setup', 'windows-x64']
+        : const ['windows-x64', 'windows-x64-setup'];
+  }
+  if (Platform.isMacOS) return const ['macos-arm64', 'macos-arm64-dmg'];
+  if (Platform.isLinux) return const ['linux-x64'];
+  if (Platform.isAndroid) return const ['android'];
+  if (Platform.isIOS) return const ['ios'];
+  return const ['unknown'];
+}
+
 Future<UpdateInstallOutcome> downloadAndInstallUpdateImpl(
   UpdateAsset asset,
   void Function(double progress, String stage) onProgress,
@@ -103,6 +118,9 @@ Future<UpdateInstallOutcome> downloadAndInstallUpdateImpl(
   }
 
   if (Platform.isWindows) {
+    if (outFile.path.toLowerCase().endsWith('.exe')) {
+      return _installWindowsSetupExe(outFile, onProgress);
+    }
     return _installWindowsZip(outFile, tempDir, onProgress);
   }
 
@@ -114,6 +132,31 @@ Future<UpdateInstallOutcome> downloadAndInstallUpdateImpl(
     startedInstaller: false,
     requiresManualStep: true,
     message: '安装包已下载并校验完成：${outFile.path}',
+  );
+}
+
+Future<UpdateInstallOutcome> _installWindowsSetupExe(
+  File exeFile,
+  void Function(double progress, String stage) onProgress,
+) async {
+  onProgress(1.0, '即将退出并启动安装程序完成升级...');
+  await Process.start(
+    exeFile.path,
+    const [
+      '/VERYSILENT',
+      '/SUPPRESSMSGBOXES',
+      '/NORESTART',
+      '/CLOSEAPPLICATIONS',
+      '/RESTARTAPPLICATIONS',
+    ],
+    mode: ProcessStartMode.detached,
+  );
+  Timer(const Duration(milliseconds: 300), () => exit(0));
+
+  return const UpdateInstallOutcome(
+    startedInstaller: true,
+    requiresManualStep: false,
+    message: '已启动静默安装程序，完成后将自动重启。',
   );
 }
 

@@ -2,6 +2,8 @@ import 'update_service.dart';
 
 String currentPlatformKeyImpl() => 'web';
 
+List<String> preferredPlatformKeysImpl() => const ['web'];
+
 Future<UpdateInstallOutcome> downloadAndInstallUpdateImpl(
   UpdateAsset asset,
   void Function(double progress, String stage) onProgress,

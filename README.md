@@ -90,15 +90,26 @@ flutter run -d chrome   # 或 macos / windows / linux / android / ios
 
 ## 下载预编译发行版（GitHub Releases）
 
-每次推送 `v*` 标签或手动触发 `.github/workflows/release.yml` 后，CI 会自动构建并发布全平台发行包（含 `latest.json` 更新清单与 `SHA256SUMS.txt`）：
+每次推送 `v*` 标签或手动触发 `.github/workflows/release.yml` 后，CI 会自动构建并发布全平台安装包与便携版（含 `latest.json` 更新清单与 `SHA256SUMS.txt`）：
 
-- **Windows (`x64`)**：`ym-control-vX.Y.Z-windows-x64.zip`（含 `ym_client.exe`、`ym-host.exe`、`ym-server.exe`、`ym_ffi.dll` 与启动脚本）
-- **macOS (`arm64`)**：`ym-control-vX.Y.Z-macos-arm64.tar.gz`（含 `ym_client.app`、`ym-host`、`ym-server`、`libym_ffi.dylib`）
+- **Windows 安装包（推荐）**：`ym-control-vX.Y.Z-windows-x64-setup.exe`（Inno Setup 安装向导，含桌面快捷方式、开始菜单与卸载程序）
+- **Windows 便携版**：`ym-control-vX.Y.Z-windows-x64.zip`（解压即用）
+- **macOS 安装镜像（推荐）**：`ym-control-vX.Y.Z-macos-arm64.dmg`（拖入 `Applications` 即可；已内置 `ym-host`/`ym-server`/`libym_ffi.dylib`）
+- **macOS 便携版**：`ym-control-vX.Y.Z-macos-arm64.tar.gz`
 - **Linux (`x64`)**：`ym-control-vX.Y.Z-linux-x64.tar.gz`（含 `ym-server`、`ym-host`、`libym_ffi.so`）
 - **Android**：`ym-control-vX.Y.Z-android.apk`
 - **Web**：`ym-control-vX.Y.Z-web.zip`
 
 下载地址：[GitHub Releases](https://github.com/Acefake/ym-control/releases/latest)
+
+### 在哪里查看「设备控制码」和「访问密码」？
+
+安装并打开桌面端 **YM Control** 后，首页左侧的 **「允许控制本机」** 卡片就会直接显示：
+- **本机设备控制码**（9 位数字，例如 `482 910 375`，点击旁边按钮一键复制）
+- **访问密码**（支持显示/隐藏、一键复制、刷新随机密码、自定义密码）
+- 桌面端会自动启动内置的 `ym-host` 被控服务（若服务器地址为默认 `ws://127.0.0.1:21115/ws` 还会自动拉起本机中继服务，并在顶部显示局域网其他设备可填写的 `ws://<本机IP>:21115/ws`）。
+
+在另一台设备的 **YM Control** 右侧 **「控制远程设备」** 输入该设备控制码与访问密码即可连接。
 
 ## 自动更新
 
@@ -120,7 +131,8 @@ flutter run -d chrome   # 或 macos / windows / linux / android / ios
   ```
 - **Flutter 客户端（`ym_client`）**：
   - 启动时默认后台静默检查更新，发现新版本会在首页顶部显示横幅，点击 **更新** 可查看更新日志并一键下载安装；
-  - **Windows / macOS**：下载并校验后自动启动分离脚本替换并重启；
+  - **Windows 安装版**：自动优先下载 `setup.exe` 并静默升级重启；便携版下载 `.zip` 原地替换重启；
+  - **macOS**：下载并校验后替换 `.app` 并自动重启；
   - **Android**：下载并校验后通过 `FileProvider` 拉起系统 APK 安装器；
   - 可在 **设置 → 应用更新** 中关闭自动检查或替换为自定义 `latest.json` 地址。
 

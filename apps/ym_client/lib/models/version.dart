@@ -1,6 +1,6 @@
 const String ymAppVersion = String.fromEnvironment(
   'YM_APP_VERSION',
-  defaultValue: '0.1.0',
+  defaultValue: '0.1.1',
 );
 
 const String ymDefaultUpdateUrl =
