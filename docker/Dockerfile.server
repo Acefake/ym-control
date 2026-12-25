@@ -15,13 +15,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /app/target/release/ym-server /usr/local/bin/ym-server
 
-ENV YM_WS_ADDR=0.0.0.0:21115
 ENV YM_UDP_ADDR=0.0.0.0:21116
 
 EXPOSE 21115/tcp
 EXPOSE 21116/udp
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD curl -sf http://127.0.0.1:21115/health || exit 1
+  CMD sh -c 'curl -sf "http://127.0.0.1:${PORT:-21115}/health" || exit 1'
 
 ENTRYPOINT ["/usr/local/bin/ym-server"]

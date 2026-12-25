@@ -13,15 +13,16 @@ use ym_server::{start_server, ServerConfig};
 async fn end_to_end_encrypted_remote_session() {
     let server = start_server(ServerConfig {
         ws_addr: "127.0.0.1:0".parse().unwrap(),
-        udp_addr: "127.0.0.1:0".parse().unwrap(),
+        udp_addr: Some("127.0.0.1:0".parse().unwrap()),
     })
     .await
     .expect("start ym-server");
 
     let ws_url = format!("ws://{}/ws", server.ws_addr);
+    let udp_addr = server.udp_addr.expect("udp bound");
 
     // 1. Verify UDP rendezvous echo returns observed loopback endpoint.
-    let observed = probe_udp_endpoint(server.udp_addr, Duration::from_secs(2))
+    let observed = probe_udp_endpoint(udp_addr, Duration::from_secs(2))
         .await
         .expect("udp rendezvous probe");
     assert!(
@@ -33,7 +34,7 @@ async fn end_to_end_encrypted_remote_session() {
     let recorder = Arc::new(RecordingInputInjector::new(None));
     let host_config = HostConfig {
         server_ws_url: ws_url.clone(),
-        server_udp_addr: Some(server.udp_addr),
+        server_udp_addr: Some(udp_addr),
         device_id: "100200300".into(),
         password: "demo1234".into(),
         host_name: "test-host".into(),
@@ -136,4 +137,66 @@ async fn end_to_end_encrypted_remote_session() {
     let _ = shutdown_tx.send(true);
     let _ = host_task.await;
     server.shutdown().await;
+}
+
+#[tokio::test]
+async fn websocket_only_server_mode() {
+    let server = start_server(ServerConfig {
+        ws_addr: "127.0.0.1:0".parse().unwrap(),
+        udp_addr: None,
+    })
+    .await
+    .expect("start ws-only ym-server");
+
+    assert!(server.udp_addr.is_none());
+
+    let client = reqwest::Client::new();
+    let health_resp = client
+        .get(format!("http://{}/health", server.ws_addr))
+        .send()
+        .await
+        .expect("GET /health");
+    assert!(health_resp.status().is_success());
+    let health_json: serde_json::Value = health_resp.json().await.expect("parse /health json");
+    assert_eq!(health_json["status"], "ok");
+    assert_eq!(health_json["udp_port"], 0);
+
+    let root_resp = client
+        .get(format!("http://{}/", server.ws_addr))
+        .send()
+        .await
+        .expect("GET /");
+    assert!(root_resp.status().is_success());
+    let root_json: serde_json::Value = root_resp.json().await.expect("parse / json");
+    assert_eq!(root_json["name"], "ym-server");
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn wss_tls_connector_enabled() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind local listener");
+    let port = listener.local_addr().unwrap().port();
+    let accept_task = tokio::spawn(async move {
+        if let Ok((sock, _)) = listener.accept().await {
+            drop(sock);
+        }
+    });
+
+    let err = tokio_tungstenite::connect_async(format!("wss://localhost:{port}/ws"))
+        .await
+        .expect_err("plain listener cannot complete TLS handshake");
+    assert!(
+        !matches!(
+            err,
+            tokio_tungstenite::tungstenite::Error::Url(
+                tokio_tungstenite::tungstenite::error::UrlError::TlsFeatureNotEnabled
+            )
+        ),
+        "TLS feature should be enabled for wss:// URLs, got: {err}"
+    );
+
+    let _ = accept_task.await;
 }

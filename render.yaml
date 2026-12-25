@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: ym-control-server
+    runtime: docker
+    dockerfilePath: ./docker/Dockerfile.server
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: YM_DISABLE_UDP
+        value: "true"
+      - key: RUST_LOG
+        value: info

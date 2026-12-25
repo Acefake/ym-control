@@ -72,9 +72,21 @@ class RemoteSessionController extends ChangeNotifier {
       return;
     }
 
+    await _wsSub?.cancel();
+    _wsSub = null;
+    _pingTimer?.cancel();
+    _statsTimer?.cancel();
+    _pingTimer = null;
+    _statsTimer = null;
+    try {
+      await _channel?.sink.close();
+    } catch (_) {}
+    _channel = null;
+
     _setPhase(SessionPhase.connecting, '正在连接信令服务器...');
     try {
-      final uri = Uri.parse(settings.serverUrl.trim());
+      final normalizedUrl = normalizeServerUrl(settings.serverUrl);
+      final uri = Uri.parse(normalizedUrl);
       _keyPair = await YmCryptoService.generateKeyPair();
 
       final channel = WebSocketChannel.connect(uri);

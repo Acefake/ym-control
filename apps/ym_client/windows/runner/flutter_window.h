@@ -2,9 +2,13 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
+#include <shellapi.h>
 
 #include <memory>
+#include <string>
 
 #include "win32_window.h"
 
@@ -23,11 +27,27 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void SetupTrayChannel();
+  void AddTrayIcon();
+  void RemoveTrayIcon();
+  void UpdateTrayTooltip(const std::string& utf8_tooltip);
+  void RestoreFromTray(HWND hwnd);
+  void ShowTrayMenu(HWND hwnd);
+
   // The project to run.
   flutter::DartProject project_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // System tray method channel and state.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      tray_channel_;
+  NOTIFYICONDATAW nid_{};
+  bool tray_added_ = false;
+  bool minimize_to_tray_ = true;
+  bool force_close_ = false;
+  UINT taskbar_created_msg_ = 0;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

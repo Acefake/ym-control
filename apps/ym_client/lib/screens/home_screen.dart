@@ -5,6 +5,7 @@ import '../models/device.dart';
 import '../services/local_services.dart';
 import '../services/native_bridge.dart';
 import '../services/storage_service.dart';
+import '../services/tray_service.dart';
 import '../services/update_service.dart';
 import '../widgets/update_dialog.dart';
 import 'session_screen.dart';
@@ -39,13 +40,22 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _obscurePassword = true;
   bool _obscureHostPassword = false;
   bool _loading = true;
+  bool _servicesDisposed = false;
 
   @override
   void initState() {
     super.initState();
     _ownsServices = widget.localServices == null;
     _services = widget.localServices ?? createLocalServicesController();
+    _services.addListener(_syncTrayTooltip);
     _load();
+  }
+
+  void _syncTrayTooltip() {
+    if (!_services.isDesktopSupported || _servicesDisposed) return;
+    final id = formatDeviceId(_settings.hostDeviceId);
+    final label = id.isEmpty ? 'YM Control' : 'YM Control · $id';
+    TrayService.setTooltip('$label · ${_services.hostStatusMessage}');
   }
 
   Future<void> _load() async {
@@ -58,6 +68,15 @@ class _HomeScreenState extends State<HomeScreen> {
       _loading = false;
     });
     if (_services.isDesktopSupported) {
+      TrayService.setQuitHandler(() async {
+        if (!_servicesDisposed && _ownsServices) {
+          _servicesDisposed = true;
+          _services.removeListener(_syncTrayTooltip);
+          _services.dispose();
+        }
+      });
+      TrayService.setMinimizeToTray(settings.minimizeToTray);
+      _syncTrayTooltip();
       _services.ensureLocalServerAndStartHost(settings);
     }
     if (settings.autoCheckUpdates && settings.updateUrl.trim().isNotEmpty) {
@@ -82,7 +101,9 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _deviceIdController.dispose();
     _passwordController.dispose();
-    if (_ownsServices) {
+    _services.removeListener(_syncTrayTooltip);
+    if (_ownsServices && !_servicesDisposed) {
+      _servicesDisposed = true;
       _services.dispose();
     }
     super.dispose();
@@ -93,6 +114,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     setState(() => _settings = updated);
     if (_services.isDesktopSupported) {
+      TrayService.setMinimizeToTray(updated.minimizeToTray);
+      _syncTrayTooltip();
       await _services.ensureLocalServerAndStartHost(updated);
     }
   }
@@ -149,12 +172,12 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _connectTo(String rawId, String password) {
+  Future<void> _connectTo(String rawId, String password) async {
     final cleanId = normalizeDeviceId(rawId);
     if (cleanId.isEmpty) return;
 
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final action = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
         builder: (_) => SessionScreen(
           settings: _settings,
           targetDeviceId: cleanId,
@@ -172,6 +195,106 @@ class _HomeScreenState extends State<HomeScreen> {
             setState(() => _recentDevices = updated);
           },
         ),
+      ),
+    );
+    if (action == 'open_settings' && mounted) {
+      await _openSettings();
+    }
+  }
+
+  void _openDiagnosticsDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.terminal, size: 20),
+            SizedBox(width: 8),
+            Text('被控服务诊断日志'),
+          ],
+        ),
+        content: SizedBox(
+          width: 680,
+          height: 360,
+          child: ListenableBuilder(
+            listenable: _services,
+            builder: (context, _) {
+              final logs = _services.logs;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '当前信令服务器：${normalizeServerUrl(_settings.serverUrl)}\n状态：${_services.hostStatusMessage}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontFamily: 'monospace',
+                        ),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: logs.isEmpty
+                          ? const Center(
+                              child: Text(
+                                '暂无日志输出',
+                                style: TextStyle(
+                                  color: Colors.white54,
+                                  fontFamily: 'monospace',
+                                  fontSize: 12,
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              itemCount: logs.length,
+                              itemBuilder: (_, idx) => SelectableText(
+                                logs[idx],
+                                style: const TextStyle(
+                                  color: Color(0xFFE2E8F0),
+                                  fontFamily: 'monospace',
+                                  fontSize: 11.5,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              final text = _services.logs.join('\n');
+              if (text.isNotEmpty) {
+                Clipboard.setData(ClipboardData(text: text));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('已复制诊断日志')),
+                );
+              }
+            },
+            icon: const Icon(Icons.copy_outlined, size: 16),
+            label: const Text('复制日志'),
+          ),
+          TextButton(
+            onPressed: _services.clearLogs,
+            child: const Text('清空'),
+          ),
+          TextButton.icon(
+            onPressed: () => _services.startHost(_settings),
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('重启被控'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
       ),
     );
   }
@@ -306,7 +429,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
               const SizedBox(height: 6),
-              if (isDesktop)
+              if (isDesktop) ...[
                 Align(
                   alignment: Alignment.centerLeft,
                   child: _buildStatusPill(
@@ -314,8 +437,45 @@ class _HomeScreenState extends State<HomeScreen> {
                     _services.hostStatus,
                     _services.hostStatusMessage,
                   ),
-                )
-              else
+                ),
+                if (_services.lastHostError != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFB7185).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: const Color(0xFFFB7185).withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        Text(
+                          _services.lastHostError!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: const Color(0xFFFB7185),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _openDiagnosticsDialog,
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                          child: const Text('查看诊断日志'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ] else
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
@@ -621,6 +781,30 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ],
+              if (isLocalhostServerUrl(_settings.serverUrl)) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  children: [
+                    Icon(
+                      Icons.info_outline,
+                      size: 15,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    Text(
+                      '当前为本机地址（127.0.0.1），跨设备 / 跨网远程请填入同一个共享服务器（支持免费 wss://）。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _openSettings,
+                      child: const Text('配置跨网服务器'),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         );
@@ -644,6 +828,18 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
+          if (_services.isDesktopSupported) ...[
+            IconButton(
+              tooltip: '诊断日志',
+              onPressed: _openDiagnosticsDialog,
+              icon: const Icon(Icons.terminal),
+            ),
+            IconButton(
+              tooltip: '隐藏到托盘',
+              onPressed: TrayService.hideToTray,
+              icon: const Icon(Icons.minimize),
+            ),
+          ],
           IconButton(
             tooltip: '设置',
             onPressed: _openSettings,

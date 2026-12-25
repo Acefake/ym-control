@@ -20,6 +20,7 @@ use crate::state::{send_json, RegisteredHost, ServerState};
 
 pub fn build_router(state: Arc<ServerState>) -> Router {
     Router::new()
+        .route("/", get(info_handler))
         .route("/health", get(health_handler))
         .route("/api/info", get(info_handler))
         .route("/ws", get(ws_handler))

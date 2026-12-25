@@ -21,6 +21,15 @@ class _WebLocalServicesController extends LocalServicesController {
   List<String> get lanServerUrls => const [];
 
   @override
+  List<String> get logs => const [];
+
+  @override
+  String? get lastHostError => null;
+
+  @override
+  void clearLogs() {}
+
+  @override
   Future<void> ensureLocalServerAndStartHost(
       ConnectionSettings settings) async {}
 

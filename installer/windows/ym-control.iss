@@ -1,9 +1,9 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.1"
+  #define MyAppVersion "0.1.2"
 #endif
 
 #ifndef SourceDir
-  #define SourceDir "..\..\dist\ym-control-v0.1.1-windows-x64"
+  #define SourceDir "..\..\dist\ym-control-v0.1.2-windows-x64"
 #endif
 
 [Setup]

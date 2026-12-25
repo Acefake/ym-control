@@ -13,6 +13,7 @@ class StorageService {
   static const _keyHostDeviceId = 'ym_host_device_id';
   static const _keyHostPassword = 'ym_host_password';
   static const _keyHostEnabled = 'ym_host_enabled';
+  static const _keyMinimizeToTray = 'ym_minimize_to_tray';
   static const _keyRecentDevices = 'ym_recent_devices';
 
   Future<ConnectionSettings> loadSettings() async {
@@ -36,8 +37,11 @@ class StorageService {
       hostDeviceId = normalizeDeviceId(hostDeviceId);
     }
 
+    final rawServerUrl =
+        prefs.getString(_keyServerUrl) ?? 'ws://127.0.0.1:21115/ws';
+
     return ConnectionSettings(
-      serverUrl: prefs.getString(_keyServerUrl) ?? 'ws://127.0.0.1:21115/ws',
+      serverUrl: normalizeServerUrl(rawServerUrl),
       viewerName: prefs.getString(_keyViewerName) ?? 'ym-client',
       presetId: prefs.getString(_keyPresetId) ?? 'balanced',
       touchMode: modeStr == 'trackpad'
@@ -48,12 +52,13 @@ class StorageService {
       hostDeviceId: hostDeviceId,
       hostPassword: hostPassword,
       hostEnabled: prefs.getBool(_keyHostEnabled) ?? true,
+      minimizeToTray: prefs.getBool(_keyMinimizeToTray) ?? true,
     );
   }
 
   Future<void> saveSettings(ConnectionSettings settings) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyServerUrl, settings.serverUrl.trim());
+    await prefs.setString(_keyServerUrl, normalizeServerUrl(settings.serverUrl));
     await prefs.setString(_keyViewerName, settings.viewerName.trim());
     await prefs.setString(_keyPresetId, settings.presetId);
     await prefs.setString(
@@ -68,6 +73,7 @@ class StorageService {
     );
     await prefs.setString(_keyHostPassword, settings.hostPassword);
     await prefs.setBool(_keyHostEnabled, settings.hostEnabled);
+    await prefs.setBool(_keyMinimizeToTray, settings.minimizeToTray);
   }
 
   Future<List<SavedDevice>> loadRecentDevices() async {
