@@ -33,7 +33,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ inputs.tag || github.ref_name }}"
-          if (-not $tag -or $tag -eq "main") { $tag = "v0.1.1" }
+          if (-not $tag -or $tag -eq "main") { $tag = "v0.1.2" }
           $ver = $tag.TrimStart("v", "V")
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$ver" >> $env:GITHUB_OUTPUT
@@ -125,7 +125,7 @@ jobs:
         id: meta
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.1"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.2"; fi
           VER="${TAG#v}"
           VER="${VER#V}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -188,7 +188,7 @@ jobs:
         id: meta
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.1"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="v0.1.2"; fi
           VER="${TAG#v}"
           VER="${VER#V}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -249,7 +249,7 @@ jobs:
 
           tag = os.environ["RELEASE_TAG"]
           if not tag or tag == "main":
-              tag = "v0.1.1"
+              tag = "v0.1.2"
           version = tag.lstrip("vV")
           repo = os.environ["REPO"]
           base_dl = f"https://github.com/{repo}/releases/download/{tag}"
@@ -297,7 +297,7 @@ jobs:
               "tag": tag,
               "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "release_url": release_url,
-              "notes": f"ym-control {tag} with Windows/macOS installers, built-in Device Control Code UI, and SHA-256 verified auto-update.",
+              "notes": f"ym-control {tag} with wss:// TLS support, zero-cost WAN hosting & Quick Tunnel scripts, server connectivity test & diagnostic logs, and Windows/macOS system tray resident mode.",
               "assets": platform_map,
           }
 

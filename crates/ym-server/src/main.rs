@@ -15,13 +15,17 @@ use ym_server::{start_server, ServerConfig};
     about = "Self-hosted signaling, zero-knowledge relay, and UDP rendezvous server for ym-control"
 )]
 struct Args {
-    /// WebSocket/HTTP bind address
-    #[arg(long, env = "YM_WS_ADDR", default_value = "0.0.0.0:21115")]
-    ws_addr: SocketAddr,
+    /// WebSocket/HTTP bind address (falls back to 0.0.0.0:$PORT, then 0.0.0.0:21115)
+    #[arg(long, env = "YM_WS_ADDR")]
+    ws_addr: Option<SocketAddr>,
 
     /// UDP rendezvous bind address
     #[arg(long, env = "YM_UDP_ADDR", default_value = "0.0.0.0:21116")]
     udp_addr: SocketAddr,
+
+    /// Disable the UDP rendezvous listener (WebSocket-only relay mode for PaaS hosting)
+    #[arg(long, env = "YM_DISABLE_UDP", default_value_t = false)]
+    disable_udp: bool,
 
     /// Update manifest URL (latest.json)
     #[arg(
@@ -53,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
     cleanup_old_binary();
 
     tracing_subscriber::fmt()
+        .with_ansi(false)
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
@@ -120,17 +125,33 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    let handle = start_server(ServerConfig {
-        ws_addr: args.ws_addr,
-        udp_addr: args.udp_addr,
-    })
-    .await?;
+    let ws_addr: SocketAddr = if let Some(addr) = args.ws_addr {
+        addr
+    } else if let Some(port) = std::env::var("PORT")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok())
+    {
+        SocketAddr::from(([0, 0, 0, 0], port))
+    } else {
+        "0.0.0.0:21115".parse().expect("valid default ws addr")
+    };
+
+    let udp_addr = if args.disable_udp {
+        None
+    } else {
+        Some(args.udp_addr)
+    };
+
+    let handle = start_server(ServerConfig { ws_addr, udp_addr }).await?;
 
     println!("=========================================");
     println!("  ym-server v{}", env!("CARGO_PKG_VERSION"));
     println!("  WebSocket : ws://{}/ws", handle.ws_addr);
     println!("  Health    : http://{}/health", handle.ws_addr);
-    println!("  UDP Probe : {}", handle.udp_addr);
+    match handle.udp_addr {
+        Some(addr) => println!("  UDP Probe : {addr}"),
+        None => println!("  UDP Probe : disabled (WebSocket-only mode)"),
+    }
     println!("=========================================");
 
     tokio::signal::ctrl_c().await?;

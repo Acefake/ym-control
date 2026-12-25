@@ -89,6 +89,7 @@ class ConnectionSettings {
   final String hostDeviceId;
   final String hostPassword;
   final bool hostEnabled;
+  final bool minimizeToTray;
 
   const ConnectionSettings({
     this.serverUrl = 'ws://127.0.0.1:21115/ws',
@@ -100,6 +101,7 @@ class ConnectionSettings {
     this.hostDeviceId = '',
     this.hostPassword = '',
     this.hostEnabled = true,
+    this.minimizeToTray = true,
   });
 
   QualityPreset get preset => QualityPreset.byId(presetId);
@@ -114,6 +116,7 @@ class ConnectionSettings {
     String? hostDeviceId,
     String? hostPassword,
     bool? hostEnabled,
+    bool? minimizeToTray,
   }) {
     return ConnectionSettings(
       serverUrl: serverUrl ?? this.serverUrl,
@@ -125,6 +128,7 @@ class ConnectionSettings {
       hostDeviceId: hostDeviceId ?? this.hostDeviceId,
       hostPassword: hostPassword ?? this.hostPassword,
       hostEnabled: hostEnabled ?? this.hostEnabled,
+      minimizeToTray: minimizeToTray ?? this.minimizeToTray,
     );
   }
 }
@@ -191,4 +195,66 @@ String generateHostPassword([int len = 6]) {
   final rng = Random.secure();
   return List.generate(len, (_) => alphabet[rng.nextInt(alphabet.length)])
       .join();
+}
+
+String normalizeServerUrl(String raw) {
+  var value = raw.trim();
+  if (value.isEmpty) {
+    return 'ws://127.0.0.1:21115/ws';
+  }
+
+  final lower = value.toLowerCase();
+  if (lower.startsWith('https://')) {
+    value = 'wss://${value.substring(8)}';
+  } else if (lower.startsWith('http://')) {
+    value = 'ws://${value.substring(7)}';
+  } else if (!value.contains('://')) {
+    final stripped = value.replaceFirst(RegExp(r'^/+'), '');
+    final hostPart = stripped.split('/').first;
+    final hostLower = hostPart.toLowerCase();
+    final isLocal = hostLower == 'localhost' ||
+        hostLower.startsWith('localhost:') ||
+        hostLower.startsWith('[::1]');
+    final isIpv4 = RegExp(r'^\d{1,3}(\.\d{1,3}){3}(:\d+)?$').hasMatch(hostPart);
+    final portMatch = RegExp(r':(\d+)$').firstMatch(hostPart);
+    final hasNon443Port =
+        portMatch != null && portMatch.group(1) != '443';
+    final scheme = (isLocal || isIpv4 || hasNon443Port) ? 'ws' : 'wss';
+    value = '$scheme://$stripped';
+  }
+
+  final uri = Uri.tryParse(value);
+  if (uri == null || uri.host.isEmpty) {
+    return value;
+  }
+  if (uri.path.isEmpty || uri.path == '/') {
+    return uri.replace(path: '/ws').toString();
+  }
+  return uri.toString();
+}
+
+Uri? serverHealthUri(String raw) {
+  final normalized = normalizeServerUrl(raw);
+  final uri = Uri.tryParse(normalized);
+  if (uri == null || uri.host.isEmpty) return null;
+  final scheme = switch (uri.scheme.toLowerCase()) {
+    'wss' => 'https',
+    'ws' => 'http',
+    _ => '',
+  };
+  if (scheme.isEmpty) return null;
+  return uri.replace(
+    scheme: scheme,
+    path: '/health',
+    query: null,
+    fragment: null,
+  );
+}
+
+bool isLocalhostServerUrl(String raw) {
+  final normalized = normalizeServerUrl(raw);
+  final uri = Uri.tryParse(normalized);
+  if (uri == null) return false;
+  final host = uri.host.toLowerCase();
+  return host == '127.0.0.1' || host == 'localhost' || host == '::1';
 }

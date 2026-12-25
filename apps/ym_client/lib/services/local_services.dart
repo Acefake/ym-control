@@ -30,7 +30,10 @@ abstract class LocalServicesController extends ChangeNotifier {
   LocalServerStatus get serverStatus;
   String get serverStatusMessage;
   List<String> get lanServerUrls;
+  List<String> get logs;
+  String? get lastHostError;
 
+  void clearLogs();
   Future<void> ensureLocalServerAndStartHost(ConnectionSettings settings);
   Future<void> startHost(ConnectionSettings settings);
   Future<void> stopHost();

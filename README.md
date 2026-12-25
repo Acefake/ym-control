@@ -77,6 +77,28 @@ flutter run -d chrome   # 或 macos / windows / linux / android / ios
 
 打开后输入服务器地址（默认 `ws://127.0.0.1:21115/ws`）、设备 ID `100 200 300` 和密码 `demo1234` 即可体验远程画面、光标互动、触控板模式、快捷键与实时 RTT / FPS / 码率监控。
 
+## 跨网远程（含免费零服务器方案）
+
+`v0.1.2` 已原生支持 **`wss://` TLS 加密连接**、地址自动补全（粘贴 `https://...` 自动转为 `wss://.../ws`）、服务器连通性测试、被控端诊断日志以及 Windows/macOS 系统托盘常驻。
+
+跨设备或跨网使用时，**被控端与主控端需填入同一个共享信令服务器地址**（画面与键鼠全程端到端加密，服务器无法解密）：
+
+1. **方案 A：免费云托管 `wss://`（无需购买 VPS，推荐长期使用）**
+   - 在 [Render](https://render.com) 选择 **New → Blueprint**，导入本仓库（已提供 [render.yaml](render.yaml)，默认 `YM_DISABLE_UDP=true` 并自动适配 `$PORT`）。
+   - 部署完成后会获得 `https://xxx.onrender.com`，两台设备在 **设置 → 自建信令 / 中继服务器** 中直接粘贴该地址保存即可（免费实例空闲约 15 分钟会休眠，重连时自动唤醒）。
+2. **方案 B：零账号临时穿透（Cloudflare Quick Tunnel）**
+   - 被控端保持 YM Control 打开（默认 `ws://127.0.0.1:21115/ws`），运行：
+     - Windows：`.\scripts\quick_tunnel.ps1`
+     - macOS / Linux：`./scripts/quick_tunnel.sh`
+   - 把终端打印的 `https://xxx.trycloudflare.com` 填到主控端 **设置** 保存，即可直接跨网连接。
+3. **方案 C：免费组网工具（Tailscale / EasyTier）**
+   - 两台设备加入同一虚拟局域网，主控端填入 `ws://<被控端虚拟IP>:21115/ws`。
+4. **方案 D：自有 Linux VPS 一键部署（含 `systemd` 开机自启 + SHA-256 校验）**
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Acefake/ym-control/main/scripts/install_server.sh | sudo bash
+   ```
+   放行 `21115/tcp` 与 `21116/udp` 后，两台设备填入脚本打印的 `ws://<服务器IP>:21115/ws`（也可套 Caddy 反代升级为 `wss://域名/ws`）。
+
 ## 平台能力矩阵（MVP）
 
 | 平台 | 主控端（Viewer） | 被控端（Host） |
